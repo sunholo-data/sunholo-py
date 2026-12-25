@@ -163,12 +163,29 @@ def app_to_store(safe_file_name, vector_name, via_bucket_pubsub=False, metadata:
 
     return gs_file
 
+def safe_upload_filename(filename: str) -> str:
+    """Reduce a client-supplied filename to a plain basename.
+
+    Args:
+        filename: The filename as sent by the client. Untrusted.
+
+    Returns:
+        The final path component, with both / and \\ treated as separators.
+
+    Raises:
+        ValueError: If no usable filename remains.
+    """
+    name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if name in ("", ".", "..") or "\x00" in name:
+        raise ValueError("Invalid upload filename")
+    return name
+
 def handle_files(uploaded_files, temp_dir, vector_name):
     bot_output = []
     if uploaded_files:
         for file in uploaded_files:
             # Save the file temporarily
-            safe_filepath = os.path.join(temp_dir, file.filename)
+            safe_filepath = os.path.join(temp_dir, safe_upload_filename(file.filename))
             file.save(safe_filepath)
 
             app_to_store(safe_filepath, vector_name)

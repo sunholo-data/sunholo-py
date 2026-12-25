@@ -4,6 +4,10 @@
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![Python Version](https://img.shields.io/pypi/pyversions/sunholo.svg)](https://pypi.python.org/pypi/sunholo/)
 
+> **⚠️ This project is no longer maintained.** 0.146.2 is the final release and fixes
+> security issues, so please upgrade to it. There will be no further fixes.
+> See [SECURITY.md](https://github.com/sunholo-data/sunholo-py/blob/main/SECURITY.md) before exposing an app built with it to a network.
+
 🚀 **AI DevOps framework for building GenAI applications on Google Cloud Platform**
 
 Sunholo is a comprehensive Python framework that streamlines the development, deployment, and management of Generative AI applications (VACs - Virtual Agent Computers). It provides a configuration-driven approach with deep integration into Google Cloud services while supporting multiple AI providers.

@@ -1,3 +1,4 @@
+import ast
 import os
 import base64
 import json
@@ -15,6 +16,44 @@ try:
 except ImportError:
     sync_playwright = None
     Response = None
+
+# Instructions come from an LLM that has read untrusted web pages, so custom
+# commands are parsed as data and limited to these Playwright methods.
+ALLOWED_LOCATOR_METHODS = frozenset({
+    "locator", "get_by_role", "get_by_text", "get_by_label", "get_by_placeholder",
+    "get_by_alt_text", "get_by_title", "get_by_test_id",
+})
+ALLOWED_ELEMENT_OPERATIONS = frozenset({
+    "click", "dblclick", "hover", "focus", "blur", "fill", "clear", "type", "press",
+    "press_sequentially", "check", "uncheck", "select_option", "scroll_into_view_if_needed",
+})
+
+def parse_literal_call(expression: str, allowed: frozenset) -> tuple:
+    """Parse a single `method(literal, key=literal)` call without executing it.
+
+    Args:
+        expression: The call as a string, e.g. "get_by_role('button', name='Go')".
+        allowed: Method names that may be called.
+
+    Returns:
+        Tuple of (method name, positional arguments, keyword arguments).
+
+    Raises:
+        ValueError: If it is not a plain call to an allowed method with literal arguments.
+    """
+    try:
+        call = ast.parse(expression.strip(), mode="eval").body
+    except SyntaxError as e:
+        raise ValueError(f"Not a valid call: {expression}") from e
+    if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name):
+        raise ValueError(f"Not a simple method call: {expression}")
+    if call.func.id not in allowed:
+        raise ValueError(f"Method not allowed: {call.func.id}")
+    if any(kw.arg is None for kw in call.keywords):
+        raise ValueError(f"Argument unpacking is not allowed: {expression}")
+    args = [ast.literal_eval(arg) for arg in call.args]
+    kwargs = {kw.arg: ast.literal_eval(kw.value) for kw in call.keywords}
+    return call.func.id, args, kwargs
 
 class BrowseWebWithImagePromptsBot:
     """
@@ -112,7 +151,7 @@ class BrowseWebWithImagePromptsBot:
         return jsonify({"status": "completed", "new_instructions": new_instructions})
 
     if __name__ == "__main__":
-        app.run(host='0.0.0.0', port=8080)
+        app.run(host='127.0.0.1', port=8080)
     ```
     """
 #class BrowseWebWithImagePromptsBot:
@@ -376,15 +415,15 @@ class BrowseWebWithImagePromptsBot:
                 raise ValueError("Both 'element_part' and 'operation' must be provided in the command")
             
             # Dynamically get the method and its parameters
-            method_name, params = self.parse_element_part(element_part)
-            method = getattr(self.page, method_name)
-            element = method(*params)
+            method_name, params, kwargs = self.parse_element_part(element_part)
+            op_name, op_args, op_kwargs = parse_literal_call(operation, ALLOWED_ELEMENT_OPERATIONS)
+            element = getattr(self.page, method_name)(*params, **kwargs)
 
             if not element:
                 raise ValueError(f"Element not found for selector: {element_part}")
 
             # Execute the operation
-            exec(f"element.{operation}")
+            getattr(element, op_name)(*op_args, **op_kwargs)
 
             # Mark the action on the screenshot
             bounding_box = element.bounding_box()
@@ -411,15 +450,10 @@ class BrowseWebWithImagePromptsBot:
             element_part (str): The element part string (e.g., "get_by_role('button')")
 
         Returns:
-            tuple: A tuple containing the method name and a list of parameters.
+            tuple: The method name, positional parameters and keyword parameters.
         """
         try:
-            # Extract the method name and parameters
-            method_name = element_part.split('(')[0]
-            params_str = element_part.split('(')[1].rstrip(')')
-            params = eval(f'[{params_str}]')  # Safely evaluate parameters
-
-            return method_name, params
+            return parse_literal_call(element_part, ALLOWED_LOCATOR_METHODS)
         except Exception as e:
             raise ValueError(f"Failed to parse element part: {element_part}. Error: {str(e)}")
 

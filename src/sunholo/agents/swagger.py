@@ -6,7 +6,6 @@ from ruamel.yaml import YAML
 from io import StringIO
 # check it here:
 # https://editor.swagger.io/
-from functools import lru_cache
 import uuid
 
 try:
@@ -22,11 +21,6 @@ def validate_api_key(api_key: str, service_name: str) -> bool:
     if not servicecontrol_v1:
         raise ImportError("Cloud Endpoints API key validation is required, install via `pip install sunholo[gcp]`")
 
-    return _validate_api_key_cached(api_key, service_name)
-
-
-@lru_cache(maxsize=1024)
-def _validate_api_key_cached(api_key: str, service_name: str) -> bool:
     client = servicecontrol_v1.ServiceControllerClient()
     # Create a timestamp for the current time
     start_time = Timestamp()
@@ -41,7 +35,6 @@ def _validate_api_key_cached(api_key: str, service_name: str) -> bool:
             start_time=start_time,
         )
     )
-    log.debug(f"API_KEY checkRequest {request}")
 
     response = client.check(request=request)
 
@@ -50,7 +43,7 @@ def _validate_api_key_cached(api_key: str, service_name: str) -> bool:
         log.debug(f"API_KEY validation failed with errors: {response.check_errors}")
         return False
 
-    log.debug(f"API_KEY validation succeeded - {response}")
+    log.debug("API_KEY validation succeeded")
     return True
 
 def config_to_swagger():

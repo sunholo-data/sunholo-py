@@ -42,6 +42,12 @@ def download_files_from_gcs(bucket_name: str, source_folder: str, destination_fo
         # Define the local path
         local_path = os.path.join(destination_folder, os.path.relpath(blob.name, source_folder))
         
+        # Object names are untrusted: never write outside the destination folder
+        root = os.path.realpath(destination_folder)
+        if os.path.commonpath([root, os.path.realpath(local_path)]) != root:
+            log.warning(f"Skipping {blob.name}: resolves outside {destination_folder}")
+            continue
+
         # Ensure the local folder exists
         os.makedirs(os.path.dirname(local_path), exist_ok=True)
 

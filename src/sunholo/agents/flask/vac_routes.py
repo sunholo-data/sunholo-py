@@ -17,8 +17,10 @@ from ...custom_logging import log
 from ...utils import ConfigManager
 from ...utils.version import sunholo_version
 import os
+import tempfile
 from ...gcs.add_file import add_file_to_gcs, handle_base64_image
 from ..swagger import validate_api_key
+from ..special_commands import safe_upload_filename
 from datetime import timedelta
 
 try:
@@ -46,11 +48,6 @@ except ImportError:
     JSONRPCMessage = None
     ErrorData = None
     INTERNAL_ERROR = None
-
-try:
-    from ...a2a.vac_a2a_agent import VACA2AAgent
-except (ImportError, SyntaxError):
-    VACA2AAgent = None
 
 
 # Cache dictionary to store validated API keys
@@ -91,6 +88,14 @@ if __name__ == "__main__":
                  enable_mcp_server:bool=False,
                  enable_a2a_agent:bool=False,
                  a2a_vac_names: List[str] = None):
+        # A2A support was removed in 0.146.2. The arguments are still accepted so
+        # that existing callers passing enable_a2a_agent=False keep working.
+        if enable_a2a_agent:
+            raise ValueError(
+                "A2A support was removed in sunholo 0.146.2 for security reasons: "
+                "its routes had no authentication. Remove enable_a2a_agent=True."
+            )
+
         self.app = app
         self.stream_interpreter = stream_interpreter
         self.vac_interpreter = vac_interpreter or partial(self.vac_interpreter_default)
@@ -110,15 +115,6 @@ if __name__ == "__main__":
                 stream_interpreter=self.stream_interpreter,
                 vac_interpreter=self.vac_interpreter
             )
-
-        # A2A agent initialization  
-        self.enable_a2a_agent = enable_a2a_agent
-        self.vac_a2a_agent = None
-        self.a2a_vac_names = a2a_vac_names
-        if self.enable_a2a_agent and VACA2AAgent:
-            # Extract base URL from request context during route handling
-            # For now, initialize with placeholder - will be updated in route handlers
-            self.vac_a2a_agent = None  # Initialized lazily in route handlers
 
         self.additional_routes = additional_routes if additional_routes is not None else []
         self.async_stream = async_stream
@@ -195,16 +191,7 @@ if __name__ == "__main__":
         # MCP server endpoint
         if self.enable_mcp_server and self.vac_mcp_server:
             self.app.route('/mcp', methods=['POST', 'GET'])(self.handle_mcp_server)
-        
-        # A2A agent endpoints
-        if self.enable_a2a_agent:
-            self.app.route('/.well-known/agent.json', methods=['GET'])(self.handle_a2a_agent_card)
-            self.app.route('/a2a/tasks/send', methods=['POST'])(self.handle_a2a_task_send)
-            self.app.route('/a2a/tasks/sendSubscribe', methods=['POST'])(self.handle_a2a_task_send_subscribe)
-            self.app.route('/a2a/tasks/get', methods=['POST'])(self.handle_a2a_task_get)
-            self.app.route('/a2a/tasks/cancel', methods=['POST'])(self.handle_a2a_task_cancel)
-            self.app.route('/a2a/tasks/pushNotification/set', methods=['POST'])(self.handle_a2a_push_notification)
-    
+
         self.register_additional_routes()
 
         self.app.after_request(self.register_after_request)
@@ -359,7 +346,8 @@ if __name__ == "__main__":
                                     else:
                                         result_queue.put(chunk)
                             except Exception as e:
-                                result_queue.put(f"Streaming Error: {str(e)} {traceback.format_exc()}")
+                                log.error(f"Streaming Error: {str(e)} {traceback.format_exc()}")
+                                result_queue.put(f"Streaming Error: {str(e)}")
                             finally:
                                 result_queue.put(None)  # Sentinel
                         asyncio.run(process_async())
@@ -400,7 +388,8 @@ if __name__ == "__main__":
                             yield chunk
 
             except Exception as e:
-                yield f"Streaming Error: {str(e)} {traceback.format_exc()}"
+                log.error(f"Streaming Error: {str(e)} {traceback.format_exc()}")
+                yield f"Streaming Error: {str(e)}"
 
         # Here, the generator function will handle streaming the content to the client.
         response = Response(generate_response_content(), content_type='text/plain; charset=utf-8')
@@ -450,7 +439,8 @@ if __name__ == "__main__":
                         yield chunk
 
             except Exception as e:
-                yield f"Streaming async Error: {str(e)} {traceback.format_exc()}"
+                log.error(f"Streaming async Error: {str(e)} {traceback.format_exc()}")
+                yield f"Streaming async Error: {str(e)}"
 
         response = Response(generate_response_content(), content_type='text/plain; charset=utf-8')
         response.headers['Transfer-Encoding'] = 'chunked'
@@ -532,7 +522,8 @@ if __name__ == "__main__":
 
 
         except Exception as err: 
-            bot_output = {'answer': f'QNA_ERROR: An error occurred while processing /vac/{vector_name}: {str(err)} traceback: {traceback.format_exc()}'}
+            log.error(f'QNA_ERROR: /vac/{vector_name}: {str(err)} traceback: {traceback.format_exc()}')
+            bot_output = {'answer': f'QNA_ERROR: An error occurred while processing /vac/{vector_name}: {str(err)}'}
             if span:
                 gen.end(output=bot_output)
 
@@ -546,7 +537,6 @@ if __name__ == "__main__":
 
     def check_authentication(self):
         if request.path.startswith('/openai/'):
-            log.debug(f'Request headers: {request.headers}')
             # the header forwarded
             auth_header = request.headers.get('X-Forwarded-Authorization')
             if auth_header:
@@ -746,7 +736,7 @@ if __name__ == "__main__":
                         data["mime"] = mime_type
                     except Exception as e:
                         log.error(traceback.format_exc())
-                        return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
+                        return jsonify({'error': str(e)}), 500
                 else:
                     log.error("No file selected")
                     return jsonify({"error": "No file selected"}), 400
@@ -826,7 +816,7 @@ if __name__ == "__main__":
                         data["mime"] = mime_type
                     except Exception as e:
                         log.error(traceback.format_exc())
-                        return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
+                        return jsonify({'error': str(e)}), 500
                 else:
                     log.error("No file selected")
                     return jsonify({"error": "No file selected"}), 400
@@ -871,9 +861,13 @@ if __name__ == "__main__":
 
     def handle_file_upload(self, file, vector_name):
         try:
-            file.save(file.filename)
-            image_uri = add_file_to_gcs(file.filename, vector_name)
-            os.remove(file.filename)  # Clean up the saved file
+            # file.filename is controlled by the client: only ever use its basename,
+            # inside a temporary directory that is removed even if the upload fails.
+            filename = safe_upload_filename(file.filename)
+            with tempfile.TemporaryDirectory() as temp_dir:
+                temp_path = os.path.join(temp_dir, filename)
+                file.save(temp_path)
+                image_uri = add_file_to_gcs(temp_path, vector_name)
             return image_uri, file.mimetype
         except Exception as e:
             raise Exception(f'File upload failed: {str(e)}')
@@ -1177,223 +1171,3 @@ if __name__ == "__main__":
                 "endpoint": "/mcp",
                 "tools": ["vac_stream", "vac_query"] if self.vac_interpreter else ["vac_stream"]
             })
-    
-    def _get_or_create_a2a_agent(self):
-        """Get or create the A2A agent instance with current request context."""
-        if not self.enable_a2a_agent or not VACA2AAgent:
-            return None
-        
-        if self.vac_a2a_agent is None:
-            # Extract base URL from current request
-            base_url = request.url_root.rstrip('/')
-            
-            self.vac_a2a_agent = VACA2AAgent(
-                base_url=base_url,
-                stream_interpreter=self.stream_interpreter,
-                vac_interpreter=self.vac_interpreter,
-                vac_names=self.a2a_vac_names
-            )
-        
-        return self.vac_a2a_agent
-    
-    def handle_a2a_agent_card(self):
-        """Handle A2A agent card discovery request."""
-        agent = self._get_or_create_a2a_agent()
-        if not agent:
-            return jsonify({"error": "A2A agent not enabled"}), 501
-        
-        return jsonify(agent.get_agent_card())
-    
-    def handle_a2a_task_send(self):
-        """Handle A2A task send request."""
-        agent = self._get_or_create_a2a_agent()
-        if not agent:
-            return jsonify({"error": "A2A agent not enabled"}), 501
-        
-        try:
-            data = request.get_json()
-            if not data:
-                return jsonify({
-                    "jsonrpc": "2.0",
-                    "error": {
-                        "code": -32700,
-                        "message": "Parse error: Invalid JSON"
-                    },
-                    "id": None
-                }), 400
-            
-            # Run async handler
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            try:
-                response = loop.run_until_complete(agent.handle_task_send(data))
-                return jsonify(response)
-            finally:
-                loop.close()
-                
-        except Exception as e:
-            log.error(f"A2A task send error: {e}")
-            return jsonify({
-                "jsonrpc": "2.0",
-                "error": {
-                    "code": -32603,
-                    "message": f"Internal error: {str(e)}"
-                },
-                "id": data.get("id") if 'data' in locals() else None
-            }), 500
-    
-    def handle_a2a_task_send_subscribe(self):
-        """Handle A2A task send with subscription (SSE)."""
-        agent = self._get_or_create_a2a_agent()
-        if not agent:
-            return jsonify({"error": "A2A agent not enabled"}), 501
-        
-        try:
-            data = request.get_json()
-            if not data:
-                def error_generator():
-                    yield "data: {\"error\": \"Parse error: Invalid JSON\"}\n\n"
-                
-                return Response(error_generator(), content_type='text/event-stream')
-            
-            # Create async generator for SSE
-            async def sse_generator():
-                async for chunk in agent.handle_task_send_subscribe(data):
-                    yield chunk
-            
-            def sync_generator():
-                loop = asyncio.new_event_loop()
-                asyncio.set_event_loop(loop)
-                try:
-                    async_gen = sse_generator()
-                    while True:
-                        try:
-                            chunk = loop.run_until_complete(async_gen.__anext__())
-                            yield chunk
-                        except StopAsyncIteration:
-                            break
-                finally:
-                    loop.close()
-            
-            return Response(sync_generator(), content_type='text/event-stream')
-            
-        except Exception as e:
-            log.error(f"A2A task send subscribe error: {e}")
-            def error_generator(err):
-                yield f"data: {{\"error\": \"Internal error: {str(err)}\"}}\n\n"
-            
-            return Response(error_generator(e), content_type='text/event-stream')
-    
-    def handle_a2a_task_get(self):
-        """Handle A2A task get request."""
-        agent = self._get_or_create_a2a_agent()
-        if not agent:
-            return jsonify({"error": "A2A agent not enabled"}), 501
-        
-        try:
-            data = request.get_json()
-            if not data:
-                return jsonify({
-                    "jsonrpc": "2.0",
-                    "error": {
-                        "code": -32700,
-                        "message": "Parse error: Invalid JSON"
-                    },
-                    "id": None
-                }), 400
-            
-            # Run async handler
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            try:
-                response = loop.run_until_complete(agent.handle_task_get(data))
-                return jsonify(response)
-            finally:
-                loop.close()
-                
-        except Exception as e:
-            log.error(f"A2A task get error: {e}")
-            return jsonify({
-                "jsonrpc": "2.0",
-                "error": {
-                    "code": -32603,
-                    "message": f"Internal error: {str(e)}"
-                },
-                "id": data.get("id") if 'data' in locals() else None
-            }), 500
-    
-    def handle_a2a_task_cancel(self):
-        """Handle A2A task cancel request."""
-        agent = self._get_or_create_a2a_agent()
-        if not agent:
-            return jsonify({"error": "A2A agent not enabled"}), 501
-        
-        try:
-            data = request.get_json()
-            if not data:
-                return jsonify({
-                    "jsonrpc": "2.0",
-                    "error": {
-                        "code": -32700,
-                        "message": "Parse error: Invalid JSON"
-                    },
-                    "id": None
-                }), 400
-            
-            # Run async handler
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            try:
-                response = loop.run_until_complete(agent.handle_task_cancel(data))
-                return jsonify(response)
-            finally:
-                loop.close()
-                
-        except Exception as e:
-            log.error(f"A2A task cancel error: {e}")
-            return jsonify({
-                "jsonrpc": "2.0",
-                "error": {
-                    "code": -32603,
-                    "message": f"Internal error: {str(e)}"
-                },
-                "id": data.get("id") if 'data' in locals() else None
-            }), 500
-    
-    def handle_a2a_push_notification(self):
-        """Handle A2A push notification settings."""
-        agent = self._get_or_create_a2a_agent()
-        if not agent:
-            return jsonify({"error": "A2A agent not enabled"}), 501
-        
-        try:
-            data = request.get_json()
-            if not data:
-                return jsonify({
-                    "jsonrpc": "2.0",
-                    "error": {
-                        "code": -32700,
-                        "message": "Parse error: Invalid JSON"
-                    },
-                    "id": None
-                }), 400
-            
-            # Run async handler
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            try:
-                response = loop.run_until_complete(agent.handle_push_notification_set(data))
-                return jsonify(response)
-            finally:
-                loop.close()
-                
-        except Exception as e:
-            log.error(f"A2A push notification error: {e}")
-            return jsonify({
-                "jsonrpc": "2.0",
-                "error": {
-                    "code": -32603,
-                    "message": f"Internal error: {str(e)}"
-                },
-                "id": data.get("id") if 'data' in locals() else None
-            }), 500
