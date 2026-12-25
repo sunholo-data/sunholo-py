@@ -27,7 +27,7 @@ async def system_service(request: Request):
         return {"status": "success", "message": meta}
     except Exception as err:
         log.error(f'EVAL_ERROR: Error when sending {data} to /pubsub_to_langfuse: {str(err)} traceback: {traceback.format_exc()}')
-        return JSONResponse(status_code=200, content={"status": "error", "message": f'{str(err)} traceback: {traceback.format_exc()}'})
+        return JSONResponse(status_code=200, content={"status": "error", "message": str(err)})
 
 @app.post("/test_endpoint")
 async def test_me(request: Request):
@@ -42,8 +42,8 @@ async def test_me(request: Request):
         return {"status": "success", "message": meta}
     except Exception as err:
         log.error(f'EVAL_ERROR: Error when sending {data} to /direct_evals: {str(err)} traceback: {traceback.format_exc()}')
-        return JSONResponse(status_code=500, content={"status": "error", "message": f'{str(err)} traceback: {traceback.format_exc()}'})
+        return JSONResponse(status_code=500, content={"status": "error", "message": str(err)})
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", 8080)), debug=True)
+    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("PORT", 8080)))

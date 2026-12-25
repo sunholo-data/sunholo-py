@@ -222,7 +222,7 @@ class TelegramChannel(BaseChannel):
             token = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
             return hmac.compare_digest(token, self.webhook_secret)
 
-        return True
+        return False
 
     def format_message(self, text: str, format_type: str = "markdown") -> str:
         """Convert text to Telegram MarkdownV2 format.

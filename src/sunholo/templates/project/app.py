@@ -13,5 +13,5 @@ VACRoutes(app, vac_stream)
 # start via `python app.py`
 if __name__ == "__main__":
     import os
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)), debug=True)
+    app.run(host="127.0.0.1", port=int(os.environ.get("PORT", 8080)))
 

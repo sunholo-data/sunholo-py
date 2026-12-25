@@ -73,7 +73,8 @@ def create_process_qna_endpoint(qna_interpreter):
             bot_output = parse_output(bot_output)
             archive_qa(bot_output, vector_name)
         except Exception as err:
-            bot_output = {'answer': f'QNA_ERROR: An error occurred while processing /qna/{vector_name}: {str(err)} traceback: {traceback.format_exc()}'}
+            log.error(f'QNA_ERROR: /qna/{vector_name}: {str(err)} traceback: {traceback.format_exc()}')
+            bot_output = {'answer': f'QNA_ERROR: An error occurred while processing /qna/{vector_name}: {str(err)}'}
         
         log.info(f'==LLM Q:{user_input} - A:{bot_output["answer"]}')
         

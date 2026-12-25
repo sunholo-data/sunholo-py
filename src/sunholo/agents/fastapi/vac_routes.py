@@ -62,11 +62,6 @@ try:
 except ImportError:
     VACMCPServer = None
 
-try:
-    from ...a2a.vac_a2a_agent import VACA2AAgent
-except (ImportError, SyntaxError):
-    VACA2AAgent = None
-
 
 class VACRequest(BaseModel):
     """Request model for VAC endpoints."""
@@ -88,7 +83,6 @@ class VACRoutesFastAPI:
     - OpenAI-compatible API endpoints
     - Extensible MCP (Model Context Protocol) server integration for Claude Desktop/Code
     - MCP client support for connecting to external MCP servers
-    - A2A (Agent-to-Agent) protocol support
     - Server-Sent Events (SSE) streaming capabilities
     
     ## Key Features
@@ -106,10 +100,6 @@ class VACRoutesFastAPI:
     - **MCP Server**: Expose your VAC as MCP tools for Claude Desktop/Code
     - **MCP Client**: Connect to external MCP servers and use their tools
     - **Custom Tools**: Easily add your own MCP tools using decorators
-    
-    ### 4. A2A Agent Protocol
-    - Agent discovery and task execution
-    - Compatible with multi-agent workflows
     
     ## Basic Usage
     
@@ -339,8 +329,6 @@ class VACRoutesFastAPI:
         mcp_servers=[],                        # External MCP servers to connect to
         add_langfuse_eval=True,                # Enable Langfuse evaluation
         enable_mcp_server=True,                # Enable MCP server for Claude
-        enable_a2a_agent=False,                # Enable A2A agent protocol
-        a2a_vac_names=None                     # VACs available for A2A
     )
     ```
     """
@@ -370,8 +358,8 @@ class VACRoutesFastAPI:
             mcp_servers: List of external MCP server configurations to connect to:
                        [{"name": "server-name", "command": "python", "args": ["server.py"]}]
             add_langfuse_eval: Whether to enable Langfuse evaluation and tracing
-            enable_a2a_agent: Whether to enable A2A (Agent-to-Agent) protocol endpoints
-            a2a_vac_names: List of VAC names available for A2A agent interactions
+            enable_a2a_agent: Removed in 0.146.2. Passing True raises ValueError.
+            a2a_vac_names: Ignored. Kept for backwards compatibility.
         
         ## Stream Interpreter Function
         
@@ -438,6 +426,14 @@ class VACRoutesFastAPI:
         # - MCP client: /mcp/tools, /mcp/call (for external servers)
         ```
         """
+        # A2A support was removed in 0.146.2. The arguments are still accepted so
+        # that existing callers passing enable_a2a_agent=False keep working.
+        if enable_a2a_agent:
+            raise ValueError(
+                "A2A support was removed in sunholo 0.146.2 for security reasons: "
+                "its routes had no authentication. Remove enable_a2a_agent=True."
+            )
+
         self.app = app
         self.stream_interpreter = stream_interpreter
         self.vac_interpreter = vac_interpreter or partial(self.vac_interpreter_default)
@@ -465,12 +461,7 @@ class VACRoutesFastAPI:
             
             # Add any pre-registered custom tools
             self._register_custom_tools()
-        
-        # A2A agent initialization
-        self.enable_a2a_agent = enable_a2a_agent
-        self.vac_a2a_agent = None
-        self.a2a_vac_names = a2a_vac_names
-        
+
         self.additional_routes = additional_routes or []
         self.add_langfuse_eval = add_langfuse_eval
         
@@ -730,16 +721,7 @@ class VACRoutesFastAPI:
                 raise RuntimeError(f"MCP server initialization failed: {e}") from e
         
         # MCP debug endpoint removed to avoid complications with MCP mounting
-        
-        # A2A agent endpoints
-        if self.enable_a2a_agent:
-            self.app.get("/.well-known/agent.json")(self.handle_a2a_agent_card)
-            self.app.post("/a2a/tasks/send")(self.handle_a2a_task_send)
-            self.app.post("/a2a/tasks/sendSubscribe")(self.handle_a2a_task_send_subscribe)
-            self.app.post("/a2a/tasks/get")(self.handle_a2a_task_get)
-            self.app.post("/a2a/tasks/cancel")(self.handle_a2a_task_cancel)
-            self.app.post("/a2a/tasks/pushNotification/set")(self.handle_a2a_push_notification)
-        
+
         # Register additional custom routes
         for route in self.additional_routes:
             self.app.add_api_route(
@@ -853,7 +835,8 @@ class VACRoutesFastAPI:
                             yield chunk
                             
             except Exception as e:
-                yield f"Streaming Error: {str(e)} {traceback.format_exc()}"
+                log.error(f"Streaming Error: {str(e)} {traceback.format_exc()}")
+                yield f"Streaming Error: {str(e)}"
         
         return StreamingResponse(
             generate_response(),
@@ -994,8 +977,9 @@ class VACRoutesFastAPI:
             log.info(f'==LLM Q:{all_input["user_input"]} - A:{bot_output}')
             
         except Exception as err:
+            log.error(f'QNA_ERROR: /vac/{vector_name}: {str(err)} traceback: {traceback.format_exc()}')
             bot_output = {
-                'answer': f'QNA_ERROR: An error occurred while processing /vac/{vector_name}: {str(err)} traceback: {traceback.format_exc()}'
+                'answer': f'QNA_ERROR: An error occurred while processing /vac/{vector_name}: {str(err)}'
             }
         
         return JSONResponse(content=bot_output)
@@ -1280,158 +1264,7 @@ class VACRoutesFastAPI:
             })
         except Exception as e:
             raise HTTPException(status_code=500, detail=str(e))
-    
-    
-    def _get_or_create_a2a_agent(self, request: Request):
-        """Get or create the A2A agent instance with current request context."""
-        if not self.enable_a2a_agent or not VACA2AAgent:
-            return None
-        
-        if self.vac_a2a_agent is None:
-            base_url = str(request.base_url).rstrip('/')
-            self.vac_a2a_agent = VACA2AAgent(
-                base_url=base_url,
-                stream_interpreter=self.stream_interpreter,
-                vac_interpreter=self.vac_interpreter,
-                vac_names=self.a2a_vac_names
-            )
-        
-        return self.vac_a2a_agent
-    
-    async def handle_a2a_agent_card(self, request: Request):
-        """Handle A2A agent card discovery request."""
-        agent = self._get_or_create_a2a_agent(request)
-        if not agent:
-            raise HTTPException(status_code=501, detail="A2A agent not enabled")
-        
-        return JSONResponse(content=agent.get_agent_card())
-    
-    async def handle_a2a_task_send(self, request: Request):
-        """Handle A2A task send request."""
-        agent = self._get_or_create_a2a_agent(request)
-        if not agent:
-            raise HTTPException(status_code=501, detail="A2A agent not enabled")
-        
-        try:
-            data = await request.json()
-            response = await agent.handle_task_send(data)
-            return JSONResponse(content=response)
-        except Exception as e:
-            log.error(f"A2A task send error: {e}")
-            return JSONResponse(
-                content={
-                    "jsonrpc": "2.0",
-                    "error": {
-                        "code": -32603,
-                        "message": f"Internal error: {str(e)}"
-                    },
-                    "id": data.get("id") if 'data' in locals() else None
-                },
-                status_code=500
-            )
-    
-    async def handle_a2a_task_send_subscribe(self, request: Request):
-        """Handle A2A task send with subscription (SSE)."""
-        agent = self._get_or_create_a2a_agent(request)
-        if not agent:
-            raise HTTPException(status_code=501, detail="A2A agent not enabled")
-        
-        try:
-            data = await request.json()
-            
-            async def sse_generator():
-                async for chunk in agent.handle_task_send_subscribe(data):
-                    yield chunk
-            
-            return StreamingResponse(
-                sse_generator(),
-                media_type='text/event-stream'
-            )
-            
-        except Exception as e:
-            log.error(f"A2A task send subscribe error: {e}")
-            error_message = str(e)
-            
-            async def error_generator():
-                yield f"data: {{\"error\": \"Internal error: {error_message}\"}}\n\n"
-            
-            return StreamingResponse(
-                error_generator(),
-                media_type='text/event-stream'
-            )
-    
-    async def handle_a2a_task_get(self, request: Request):
-        """Handle A2A task get request."""
-        agent = self._get_or_create_a2a_agent(request)
-        if not agent:
-            raise HTTPException(status_code=501, detail="A2A agent not enabled")
-        
-        try:
-            data = await request.json()
-            response = await agent.handle_task_get(data)
-            return JSONResponse(content=response)
-        except Exception as e:
-            log.error(f"A2A task get error: {e}")
-            return JSONResponse(
-                content={
-                    "jsonrpc": "2.0",
-                    "error": {
-                        "code": -32603,
-                        "message": f"Internal error: {str(e)}"
-                    },
-                    "id": data.get("id") if 'data' in locals() else None
-                },
-                status_code=500
-            )
-    
-    async def handle_a2a_task_cancel(self, request: Request):
-        """Handle A2A task cancel request."""
-        agent = self._get_or_create_a2a_agent(request)
-        if not agent:
-            raise HTTPException(status_code=501, detail="A2A agent not enabled")
-        
-        try:
-            data = await request.json()
-            response = await agent.handle_task_cancel(data)
-            return JSONResponse(content=response)
-        except Exception as e:
-            log.error(f"A2A task cancel error: {e}")
-            return JSONResponse(
-                content={
-                    "jsonrpc": "2.0",
-                    "error": {
-                        "code": -32603,
-                        "message": f"Internal error: {str(e)}"
-                    },
-                    "id": data.get("id") if 'data' in locals() else None
-                },
-                status_code=500
-            )
-    
-    async def handle_a2a_push_notification(self, request: Request):
-        """Handle A2A push notification settings."""
-        agent = self._get_or_create_a2a_agent(request)
-        if not agent:
-            raise HTTPException(status_code=501, detail="A2A agent not enabled")
-        
-        try:
-            data = await request.json()
-            response = await agent.handle_push_notification_set(data)
-            return JSONResponse(content=response)
-        except Exception as e:
-            log.error(f"A2A push notification error: {e}")
-            return JSONResponse(
-                content={
-                    "jsonrpc": "2.0",
-                    "error": {
-                        "code": -32603,
-                        "message": f"Internal error: {str(e)}"
-                    },
-                    "id": data.get("id") if 'data' in locals() else None
-                },
-                status_code=500
-            )
-    
+
     # MCP Tool Registration Methods
     
     def _register_custom_tools(self):

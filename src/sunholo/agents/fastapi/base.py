@@ -43,7 +43,8 @@ def create_fastapi_app(origins = ["*"],
         CORSMiddleware,
         allow_origins=origins,
         allow_origin_regex=origin_regex,
-        allow_credentials=True,
+        # Starlette reflects any origin when credentials are allowed with "*"
+        allow_credentials="*" not in origins,
         allow_methods=["*"],
         allow_headers=["*"],
     )

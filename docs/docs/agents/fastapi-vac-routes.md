@@ -16,7 +16,6 @@ VACRoutesFastAPI bridges the gap between callback-based LLM streaming (used by m
 - ✅ **Multiple Streaming Formats** - Plain text and Server-Sent Events (SSE)
 - ✅ **OpenAI API Compatibility** - Drop-in replacement for OpenAI endpoints
 - ✅ **MCP Server Support** - Model Context Protocol for Claude Code integration
-- ✅ **A2A Agent Support** - Agent-to-Agent communication protocol
 
 ## Installation
 
@@ -233,8 +232,6 @@ vac_routes = VACRoutesFastAPI(
         }
     ],
     enable_mcp_server=True,      # Enable MCP server
-    enable_a2a_agent=True,       # Enable A2A agent
-    a2a_vac_names=["agent1", "agent2"],  # A2A agent names
     add_langfuse_eval=True       # Enable Langfuse tracing
 )
 ```
@@ -485,8 +482,8 @@ class VACRoutesFastAPI:
         mcp_servers: Optional[List[Dict[str, Any]]] = None,
         add_langfuse_eval: bool = True,
         enable_mcp_server: bool = False,
-        enable_a2a_agent: bool = False,
-        a2a_vac_names: Optional[List[str]] = None
+        enable_a2a_agent: bool = False,  # Removed in 0.146.2: True raises ValueError
+        a2a_vac_names: Optional[List[str]] = None  # Ignored
     )
 ```
 
@@ -514,7 +511,6 @@ class VACRequest(BaseModel):
 | `/vac/{vector_name}` | POST | Non-streaming response |
 | `/openai/v1/chat/completions` | POST | OpenAI compatible |
 | `/mcp` | GET/POST | MCP server (if enabled) |
-| `/.well-known/agent.json` | GET | A2A agent card (if enabled) |
 
 ## Examples
 

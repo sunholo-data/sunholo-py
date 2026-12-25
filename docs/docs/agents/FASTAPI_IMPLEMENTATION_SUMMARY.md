@@ -11,7 +11,7 @@ Successfully created a FastAPI-compatible version of VAC routes that properly ha
   - Automatic async/sync interpreter detection
   - SSE and plain text streaming formats
   - OpenAI API compatibility
-  - MCP server and A2A agent support
+  - MCP server support
 
 ### Testing
 - **`tests/test_vac_routes_fastapi.py`** - Comprehensive test suite

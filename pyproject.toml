@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sunholo"
-version = "0.146.1"
+version = "0.146.2"
 description = "AI DevOps - a package to help deploy GenAI to the Cloud."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -15,7 +15,7 @@ authors = [
 ]
 keywords = ["llms", "devops", "google_cloud_platform"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 7 - Inactive",
     "Intended Audience :: Developers",
     "Topic :: Software Development :: Build Tools",
     "Programming Language :: Python :: 3",
@@ -54,10 +54,12 @@ test = [
     "pytest",
     "pytest-asyncio>=1.0.0",
     "pytest-cov",
+    "flask",
+    "fastapi",
+    "httpx",
     # any other test dependencies
 ]
 all = [
-    "a2a-python>=0.0.1",
     "aiofiles",
     "aiohttp",
     "anthropic[vertex]",
@@ -164,7 +166,6 @@ pipeline = [
     "unstructured[local-inference,all-docs]"
 ]
 gcp = [
-    "a2a-python>=0.0.1",
     "aiofiles",
     "anthropic[vertex]",
     "google-api-python-client",

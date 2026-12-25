@@ -209,7 +209,7 @@ class WhatsAppChannel(BaseChannel):
             return True
 
         if not hasattr(request, "headers"):
-            return True
+            return False
 
         signature = request.headers.get("X-Twilio-Signature", "")
         if not signature:

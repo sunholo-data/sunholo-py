@@ -237,7 +237,7 @@ def start_local(service_name, port, app_type, app_folder, log_file):
         return
 
     if app_type == 'flask':
-        command = ["gunicorn", "--bind", f"0.0.0.0:{port}", "--workers", "4", "app:app"]
+        command = ["gunicorn", "--bind", f"127.0.0.1:{port}", "--workers", "4", "app:app"]
     elif app_type == 'fastapi':
         command = ["uvicorn", "app:app", f"--port={port}"]
     else:

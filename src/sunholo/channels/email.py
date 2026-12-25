@@ -281,14 +281,15 @@ class EmailChannel(BaseChannel):
             return True
 
         if not hasattr(request, "headers") or not hasattr(request, "body"):
-            return True
+            return False
 
         signature = request.headers.get(
             "X-Webhook-Signature",
             request.headers.get("X-Twilio-Email-Event-Webhook-Signature", ""),
         )
         if not signature:
-            return True
+            logger.warning("Missing webhook signature header")
+            return False
 
         body = await request.body()
         expected = hmac.new(
